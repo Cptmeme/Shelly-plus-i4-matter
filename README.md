@@ -297,6 +297,13 @@ below) needs the bootloader from this build. A device that is only ever updated
 over the air (e.g. one flashed with the prebuilt v1.0.0 image) still updates
 fine; it just won't roll back.
 
+Version 1.2 and later are built with ESP-IDF v6.0.2 and esp-matter v1.6.1
+(`release/v1.6.1`). Up to 1.1 they were built with ESP-IDF v5.5.4 and esp-matter v1.5.
+The bootloader can start apps built with newer ESP-IDF versions, but not older
+ones. A device flashed over serial with version 1.2 or later (ESP-IDF 6) can't
+be updated back to 1.1 or earlier (ESP-IDF 5.5). One flashed with an earlier
+version can take 1.2 over the air.
+
 ### Over the air (Matter OTA over Wi-Fi)
 
 Apple Home and Google Home only update certified devices, so you serve the image

@@ -6,10 +6,11 @@
    CONDITIONS OF ANY KIND, either express or implied.
 */
 
+#include <utility>
 #include <esp_log.h>
 
 #include <esp_matter.h>
-#include <app-common/zap-generated/attributes/Accessors.h>
+#include <app/clusters/switch-server/CodegenIntegration.h>
 
 #include <app_priv.h>
 #include <iot_button.h>
@@ -20,6 +21,30 @@ using namespace esp_matter;
 using namespace esp_matter::cluster;
 
 static const char *TAG = "app_driver";
+
+// Run an event on the Matter thread, and log it if it can't be queued.
+template <typename F>
+static void schedule_on_matter(F &&work)
+{
+    if (chip::DeviceLayer::SystemLayer().ScheduleLambda(std::forward<F>(work)) != CHIP_NO_ERROR) {
+        ESP_LOGW(TAG, "Couldn't schedule a switch event");
+    }
+}
+
+// Since esp-matter 1.6 the Switch cluster keeps CurrentPosition itself, so set it
+// through the cluster. Runs on the Matter thread (inside ScheduleLambda).
+static void set_current_position(uint16_t ep, uint8_t position)
+{
+    SwitchCluster *sw = Switch::FindClusterOnEndpoint(ep);
+    if (!sw) {
+        ESP_LOGW(TAG, "No Switch cluster on endpoint %u", ep);
+        return;
+    }
+    CHIP_ERROR err = sw->SetCurrentPosition(position);
+    if (err != CHIP_NO_ERROR) {
+        ESP_LOGW(TAG, "Couldn't set CurrentPosition on endpoint %u: %" CHIP_ERROR_FORMAT, ep, err.Format());
+    }
+}
 
 // HARDWARE NOTE — Shelly Plus i4 input polarity.
 //
@@ -82,8 +107,8 @@ static void on_press_down(void *arg, void *data)
     btn->press_count = 1;
     ESP_LOGI(TAG, "Initial press on endpoint %u", ep);
 
-    chip::DeviceLayer::SystemLayer().ScheduleLambda([ep]() {
-        Switch::Attributes::CurrentPosition::Set(ep, kPressedPosition);
+    schedule_on_matter([ep]() {
+        set_current_position(ep, kPressedPosition);
         switch_cluster::event::send_initial_press(ep, kPressedPosition);
     });
 }
@@ -97,8 +122,8 @@ static void on_press_up(void *arg, void *data)
         // Release after a hold -> LongRelease, and end the gesture here. A
         // trailing PRESS_REPEAT_DONE (if any) is ignored via !initial_sent.
         ESP_LOGI(TAG, "Long release on endpoint %u", ep);
-        chip::DeviceLayer::SystemLayer().ScheduleLambda([ep]() {
-            Switch::Attributes::CurrentPosition::Set(ep, kIdlePosition);
+        schedule_on_matter([ep]() {
+            set_current_position(ep, kIdlePosition);
             switch_cluster::event::send_long_release(ep, kPressedPosition);
         });
         btn->initial_sent = false;
@@ -110,8 +135,8 @@ static void on_press_up(void *arg, void *data)
     // Short release of this tap. ShortRelease fires on every quick release; the
     // gesture is finalized (and MultiPressComplete sent) in on_repeat_done().
     ESP_LOGI(TAG, "Short release on endpoint %u", ep);
-    chip::DeviceLayer::SystemLayer().ScheduleLambda([ep]() {
-        Switch::Attributes::CurrentPosition::Set(ep, kIdlePosition);
+    schedule_on_matter([ep]() {
+        set_current_position(ep, kIdlePosition);
         switch_cluster::event::send_short_release(ep, kPressedPosition);
     });
 }
@@ -124,8 +149,8 @@ static void on_long_press(void *arg, void *data)
     btn->long_press_active = true;
     ESP_LOGI(TAG, "Long press on endpoint %u", ep);
 
-    chip::DeviceLayer::SystemLayer().ScheduleLambda([ep]() {
-        Switch::Attributes::CurrentPosition::Set(ep, kPressedPosition);
+    schedule_on_matter([ep]() {
+        set_current_position(ep, kPressedPosition);
         switch_cluster::event::send_long_press(ep, kPressedPosition);
     });
 }
@@ -141,8 +166,8 @@ static void on_repeat(void *arg, void *data)
     int count = btn->press_count;
     ESP_LOGI(TAG, "Multi-press ongoing on endpoint %u, count %d", ep, count);
 
-    chip::DeviceLayer::SystemLayer().ScheduleLambda([ep, count]() {
-        Switch::Attributes::CurrentPosition::Set(ep, kPressedPosition);
+    schedule_on_matter([ep, count]() {
+        set_current_position(ep, kPressedPosition);
         switch_cluster::event::send_multi_press_ongoing(ep, kPressedPosition, count);
     });
 }
@@ -161,7 +186,7 @@ static void on_repeat_done(void *arg, void *data)
     // Per spec, a count above MultiPressMax is reported as 0 ("more than max").
     int total = (btn->press_count > MULTIPRESS_MAX) ? 0 : btn->press_count;
     ESP_LOGI(TAG, "Multi-press complete on endpoint %u, count %d", ep, total);
-    chip::DeviceLayer::SystemLayer().ScheduleLambda([ep, total]() {
+    schedule_on_matter([ep, total]() {
         switch_cluster::event::send_multi_press_complete(ep, kPressedPosition, total);
     });
 
